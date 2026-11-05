@@ -23,6 +23,13 @@ python -m roskazna_fb export      # 6. Parquet → data/export/
 python -m roskazna_fb qa          # 7. отчёт о качестве → docs/qa-report.md
 ```
 
+После обновления данных пересчитайте тетрадку с примерами (графики сохраняются в файле):
+
+```bash
+uv sync --extra notebook
+uv run jupyter nbconvert --to notebook --execute --inplace docs/examples.ipynb
+```
+
 или всё сразу: `python -m roskazna_fb all`.
 
 Если портал недоступен из сети (403 от WAF, таймауты), задайте прокси:

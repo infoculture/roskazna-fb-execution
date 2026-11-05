@@ -113,7 +113,10 @@ TOTAL_NAME = re.compile(r"^\s*(итого|всего|баланс\b)|\s-?\s*вс
 
 
 def row_kind(section: str, codes: dict, is_total_marker: bool, has_values: bool, name: str | None = None,
-             flat_vr: bool = False) -> str:
+             flat_vr: bool = False, line_code: str | None = None) -> str:
+    if not name and not codes and not is_total_marker and not line_code and has_values:
+        # числа без наименования и кодов: контрольные суммы под таблицей, «хвосты» печати
+        return "unnamed"
     if is_total_marker and set(codes) == {"admin_code"}:
         return "admin"  # строка главы с маркером x в остальных кодовых колонках
     if is_total_marker:
@@ -197,8 +200,8 @@ def compute_leaves(section: str, rows: list[dict], flat_vr: bool = False) -> lis
     flags = []
     for i, r in enumerate(rows):
         nxt = rows[i + 1] if i + 1 < n else None
-        if r["row_kind"] in ("total", "heading"):
-            flags.append(nxt is None)
+        if r["row_kind"] in ("total", "heading", "unnamed"):
+            flags.append(nxt is None and r["row_kind"] != "unnamed")
             continue
         if nxt is None:
             flags.append(True)

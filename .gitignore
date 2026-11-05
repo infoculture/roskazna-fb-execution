@@ -17,3 +17,4 @@ data/db/
 
 # журналы запусков
 logs/
+.ipynb_checkpoints/

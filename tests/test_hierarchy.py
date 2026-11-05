@@ -75,3 +75,10 @@ def test_natproject_aggregate_and_flat_vr():
     ])
     assert compute_leaves("expense", old, flat_vr=True) == [True, True]
     assert compute_leaves("expense", old) == [False, True]
+
+
+def test_unnamed_row_is_not_total():
+    from roskazna_fb.hierarchy import row_kind
+
+    assert row_kind("income", {}, False, True, None) == "unnamed"
+    assert row_kind("income", {}, False, True, "ДОХОДЫ БЮДЖЕТА - ВСЕГО") == "total"

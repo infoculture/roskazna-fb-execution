@@ -18,6 +18,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Тетрадка с примерами docs/examples.ipynb
+notebook = ["pandas>=2.1", "matplotlib>=3.8", "jupyterlab>=4", "nbclient>=0.10", "nbformat>=5.9", "ipykernel>=6"]
 
 [project.scripts]
 roskazna-fb = "roskazna_fb.cli:main"

@@ -177,7 +177,8 @@ def finish_rows(section: str, rows: list[dict], flat_vr: bool = False) -> None:
 
     ``flat_vr`` — отчёты до 2011 г.: коды видов расходов (КВР) не иерархичны."""
     for r in rows:
-        r["row_kind"] = row_kind(r["section"], r["codes"], r["is_total_marker"], bool(r["values"]), r["indicator_name"], flat_vr)
+        r["row_kind"] = row_kind(r["section"], r["codes"], r["is_total_marker"], bool(r["values"]), r["indicator_name"], flat_vr,
+                                 r.get("line_code"))
     i = 0
     while i < len(rows):
         j = i
