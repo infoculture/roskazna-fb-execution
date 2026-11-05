@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+.DS_Store
+
+# служебный кеш (CA-бандл и т. п.)
+data/.cache/
+*.part
+
+# Распакованные книги воспроизводятся командой `extract` из data/raw/zip
+data/raw/extracted/
+
+# База DuckDB воспроизводится командой `build`; в репозитории — Parquet-выгрузка
+data/db/
+
+# журналы запусков
+logs/

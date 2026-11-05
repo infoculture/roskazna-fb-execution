@@ -1,0 +1,5 @@
+# Крупные бинарные файлы хранятся через Git LFS (https://git-lfs.com).
+# Исходные архивы портала не меняются после публикации; Parquet-выгрузка
+# пересобирается командой `python -m roskazna_fb export`.
+data/raw/zip/**/*.zip filter=lfs diff=lfs merge=lfs -text
+data/export/*.parquet filter=lfs diff=lfs merge=lfs -text
