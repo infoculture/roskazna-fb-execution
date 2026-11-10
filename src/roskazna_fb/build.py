@@ -473,6 +473,18 @@ class Counters:
     report_id: int = 0
     sheet_id: int = 0
     row_id: int = 0
+    # справочник наименований: текст → indicator_id (общий для всей сборки)
+    indicators: dict = field(default_factory=dict)
+
+    def indicator_id(self, name: str | None, new: list) -> int | None:
+        if not name:
+            return None
+        iid = self.indicators.get(name)
+        if iid is None:
+            iid = len(self.indicators) + 1
+            self.indicators[name] = iid
+            new.append((iid, name))
+        return iid
 
 
 def _choose_date(sheets: list[SheetResult], file_row: dict, card: dict | None) -> tuple[dt.date, str, dict, list[str]]:
@@ -533,7 +545,7 @@ def write_file_result(con, res: FileResult, file_row: dict, card: dict | None, c
                          "Код формы взят из имени файла: " + sheets[0].member_name, None])
         ctr.report_id += 1
         rid = ctr.report_id
-        sheet_rows, col_rows, row_rows, val_rows = [], [], [], []
+        sheet_rows, col_rows, row_rows, val_rows, new_indicators = [], [], [], [], []
         n_rows = 0
         for s in sheets:
             ctr.sheet_id += 1
@@ -549,7 +561,8 @@ def write_file_result(con, res: FileResult, file_row: dict, card: dict | None, c
                 ctr.row_id += 1
                 codes = r["codes"]
                 row_rows.append((
-                    ctr.row_id, rid, sid, r.get("section") or s.section, r["source_row_number"], r["row_order"], r["indicator_name"], r["line_code"],
+                    ctr.row_id, rid, sid, r.get("section") or s.section, r["source_row_number"], r["row_order"],
+                    ctr.indicator_id(r["indicator_name"], new_indicators), r["line_code"],
                     codes.get("admin_code"), codes.get("classification_code"), codes.get("classification_tail"),
                     codes.get("section_code"), codes.get("target_code"), codes.get("expense_type_code"), codes.get("kosgu_code"),
                     r["code_raw"], r["is_total_marker"], r["row_kind"], r["is_leaf"], r["attributes"],
@@ -571,12 +584,14 @@ def write_file_result(con, res: FileResult, file_row: dict, card: dict | None, c
         con.executemany("INSERT INTO report_sheet VALUES (" + ",".join("?" * 20) + ")", sheet_rows)
         if col_rows:
             con.executemany("INSERT INTO report_column VALUES (?, ?, ?, ?, ?, ?)", col_rows)
+        if new_indicators:
+            con.executemany("INSERT INTO indicator VALUES (?, ?)", new_indicators)
         _bulk_insert(con, "report_row", row_rows, ROW_COLUMNS)
         _bulk_insert(con, "report_value", val_rows, VALUE_COLUMNS)
 
 
 ROW_COLUMNS = [
-    "row_id", "report_id", "sheet_id", "section", "source_row_number", "row_order", "indicator_name", "line_code",
+    "row_id", "report_id", "sheet_id", "section", "source_row_number", "row_order", "indicator_id", "line_code",
     "admin_code", "classification_code", "classification_tail", "section_code", "target_code",
     "expense_type_code", "kosgu_code", "code_raw", "is_total_marker", "row_kind", "is_leaf", "attributes",
 ]
@@ -603,6 +618,31 @@ def _bulk_insert(con, table: str, rows: list[tuple], columns: list[str]) -> None
     con.unregister("_bulk")
 
 
+INTEGRITY_SQL = """
+SELECT 'report_row: дубли row_id' AS проверка,
+       (SELECT count(*) - count(DISTINCT row_id) FROM report_row) AS нарушений
+UNION ALL SELECT 'report_value: дубли (row_id, source_column)',
+       (SELECT count(*) FROM (SELECT row_id, source_column FROM report_value GROUP BY ALL HAVING count(*) > 1))
+UNION ALL SELECT 'report_value.row_id нет в report_row',
+       (SELECT count(*) FROM report_value v ANTI JOIN report_row r USING (row_id))
+UNION ALL SELECT 'report_value.measure_code нет в measure',
+       (SELECT count(*) FROM report_value v WHERE measure_code IS NOT NULL
+          AND measure_code NOT IN (SELECT measure_code FROM measure))
+UNION ALL SELECT 'report_row.report_id нет в report',
+       (SELECT count(*) FROM report_row r ANTI JOIN report p USING (report_id))
+UNION ALL SELECT 'report_row.sheet_id нет в report_sheet или лист другого отчёта',
+       (SELECT count(*) FROM report_row r ANTI JOIN report_sheet s ON s.sheet_id = r.sheet_id AND s.report_id = r.report_id)
+UNION ALL SELECT 'report_row.indicator_id нет в indicator',
+       (SELECT count(*) FROM report_row r WHERE indicator_id IS NOT NULL
+          AND indicator_id NOT IN (SELECT indicator_id FROM indicator))
+"""
+
+
+def integrity_violations(con) -> list[tuple[str, int]]:
+    """Логические ключи таблиц фактов: [(проверка, число нарушений)]."""
+    return con.execute(INTEGRITY_SQL).fetchall()
+
+
 def finalize(con) -> None:
     con.execute(
         """
@@ -619,6 +659,11 @@ def finalize(con) -> None:
     views = SQL_DIR / "views.sql"
     if views.exists():
         con.execute(views.read_text(encoding="utf-8"))
+    # Ограничения PK/FK у таблиц фактов не объявлены (индексы занимали ≈ 0,9 ГБ) —
+    # проверяем логические ключи явно.
+    for check, n in integrity_violations(con):
+        if n:
+            log.error("integrity check failed: %s — %s", check, n)
 
 
 def build_database(db_path: Path = DB_PATH, workers: int | None = None, limit: int | None = None) -> None:
@@ -666,7 +711,7 @@ def build_database(db_path: Path = DB_PATH, workers: int | None = None, limit: i
 
 EXPORT_TABLES = [
     "publication_type", "form", "sheet_role", "measure", "source_file", "catalog_card", "workbook",
-    "report", "report_sheet", "report_column", "report_row", "report_value",
+    "report", "report_sheet", "report_column", "indicator", "report_row", "report_value",
 ]
 
 

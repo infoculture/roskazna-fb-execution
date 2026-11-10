@@ -29,6 +29,14 @@ JOIN form f USING (form_code)
 JOIN source_file s USING (file_id);
 
 ------------------------------------------------------------------------------
+-- Строки форм с наименованием (report_row хранит indicator_id, текст — в indicator)
+------------------------------------------------------------------------------
+CREATE OR REPLACE VIEW v_row AS
+SELECT rr.* EXCLUDE (indicator_id), ind.indicator_name, rr.indicator_id
+FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id;
+
+------------------------------------------------------------------------------
 -- Длинная плоская витрина: одно значение показателя на строку
 ------------------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_value AS
@@ -47,7 +55,7 @@ SELECT
     rr.row_id,
     rr.source_row_number,
     rr.row_order,
-    rr.indicator_name,
+    ind.indicator_name,
     rr.line_code,
     rr.admin_code,
     rr.classification_code,
@@ -65,6 +73,7 @@ SELECT
     v.source_column
 FROM report_value v
 JOIN report_row rr USING (row_id)
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN measure m ON m.measure_code = v.measure_code;
@@ -77,7 +86,7 @@ CREATE OR REPLACE VIEW v_budget_row AS
 SELECT
     r.report_id, r.publication_type, r.form_code, r.report_date, r.period_year, r.period_months, r.is_latest,
     sh.sheet_id, sh.sheet_name, rr.section, sh.sheet_role,
-    rr.row_id, rr.source_row_number, rr.row_order, rr.indicator_name, rr.line_code,
+    rr.row_id, rr.source_row_number, rr.row_order, ind.indicator_name, rr.line_code,
     rr.admin_code, rr.classification_code, rr.classification_tail,
     rr.section_code, rr.target_code, rr.expense_type_code, rr.kosgu_code,
     rr.row_kind, rr.is_leaf, rr.is_total_marker,
@@ -90,6 +99,7 @@ SELECT
     max(v.value) FILTER (WHERE v.measure_code = 'execution_pct')              AS execution_pct,
     max(v.value_raw) FILTER (WHERE v.measure_code = 'execution_pct')          AS execution_pct_raw
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id
@@ -112,13 +122,14 @@ FROM v_budget_row WHERE section = 'financing';
 CREATE OR REPLACE VIEW v_reserve_fund AS
 SELECT
     r.report_id, r.report_date, r.period_year, r.is_latest, sh.sheet_role,
-    rr.row_id, rr.source_row_number, rr.indicator_name AS spending_unit_name, rr.admin_code,
+    rr.row_id, rr.source_row_number, ind.indicator_name AS spending_unit_name, rr.admin_code,
     json_extract_string(rr.attributes, '$."наименование нормативного (правового) акта, дата и номер"') AS legal_act,
     rr.attributes, rr.row_kind,
     max(v.value) FILTER (WHERE v.measure_code = 'approved_act')      AS approved_act,
     max(v.value) FILTER (WHERE v.measure_code = 'approved_schedule') AS approved_schedule,
     max(v.value) FILTER (WHERE v.measure_code = 'executed')          AS executed
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id
@@ -129,7 +140,7 @@ GROUP BY ALL;
 CREATE OR REPLACE VIEW v_balance AS
 SELECT
     r.report_id, r.report_date, r.period_year, r.is_latest, sh.sheet_role,
-    rr.row_id, rr.source_row_number, rr.indicator_name, rr.line_code,
+    rr.row_id, rr.source_row_number, ind.indicator_name, rr.line_code,
     rr.classification_code AS off_balance_account, rr.row_kind,
     max(v.value) FILTER (WHERE v.measure_code = 'opening_budget_activity') AS opening_budget_activity,
     max(v.value) FILTER (WHERE v.measure_code = 'opening_temp_custody')    AS opening_temp_custody,
@@ -140,6 +151,7 @@ SELECT
     max(v.value) FILTER (WHERE v.measure_code = 'closing_extrabudget')     AS closing_extrabudget,
     max(v.value) FILTER (WHERE v.measure_code = 'closing_total')           AS closing_total
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id
@@ -150,12 +162,13 @@ GROUP BY ALL;
 CREATE OR REPLACE VIEW v_financial_results AS
 SELECT
     r.report_id, r.report_date, r.period_year, r.is_latest,
-    rr.row_id, rr.source_row_number, rr.indicator_name, rr.line_code, rr.kosgu_code, rr.row_kind,
+    rr.row_id, rr.source_row_number, ind.indicator_name, rr.line_code, rr.kosgu_code, rr.row_kind,
     max(v.value) FILTER (WHERE v.measure_code = 'budget_activity') AS budget_activity,
     max(v.value) FILTER (WHERE v.measure_code = 'temp_custody')    AS temp_custody,
     max(v.value) FILTER (WHERE v.measure_code = 'extrabudget')     AS extrabudget,
     max(v.value) FILTER (WHERE v.measure_code = 'total')           AS total
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id
@@ -166,7 +179,7 @@ GROUP BY ALL;
 CREATE OR REPLACE VIEW v_court_decisions AS
 SELECT
     r.report_id, r.publication_type, r.report_date, r.period_year, r.period_months, r.is_latest, sh.sheet_role,
-    rr.row_id, rr.source_row_number, rr.indicator_name AS spending_unit_name, rr.admin_code, rr.kosgu_code, rr.row_kind,
+    rr.row_id, rr.source_row_number, ind.indicator_name AS spending_unit_name, rr.admin_code, rr.kosgu_code, rr.row_kind,
     max(v.value) FILTER (WHERE v.measure_code = 'court_opening_unexecuted') AS opening_unexecuted,
     max(v.value) FILTER (WHERE v.measure_code = 'court_accepted')           AS accepted,
     max(v.value) FILTER (WHERE v.measure_code = 'court_decreased')          AS decreased,
@@ -176,6 +189,7 @@ SELECT
     max(v.value) FILTER (WHERE v.measure_code = 'doc_count')                AS doc_count,
     max(v.value) FILTER (WHERE v.measure_code = 'doc_amount')               AS doc_amount
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id
@@ -186,12 +200,13 @@ GROUP BY ALL;
 CREATE OR REPLACE VIEW v_cash_flow AS
 SELECT
     r.report_id, r.form_code, r.report_date, r.period_year, r.is_latest, sh.sheet_role,
-    rr.row_id, rr.source_row_number, rr.indicator_name, rr.line_code, rr.kosgu_code,
+    rr.row_id, rr.source_row_number, ind.indicator_name, rr.line_code, rr.kosgu_code,
     rr.classification_code AS budget_code, rr.row_kind,
     max(v.value) FILTER (WHERE v.measure_code = 'reporting_period') AS reporting_period,
     max(v.value) FILTER (WHERE v.measure_code = 'previous_period')  AS previous_period,
     max(v.value) FILTER (WHERE v.measure_code = 'amount')           AS amount
 FROM report_row rr
+LEFT JOIN indicator ind ON ind.indicator_id = rr.indicator_id
 JOIN report_sheet sh ON sh.sheet_id = rr.sheet_id
 JOIN report r ON r.report_id = rr.report_id
 LEFT JOIN report_value v ON v.row_id = rr.row_id

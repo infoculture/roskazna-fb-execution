@@ -1,7 +1,7 @@
 # База данных
 
 База собирается командой `python -m roskazna_fb build` в файл DuckDB
-`data/db/roskazna_fb.duckdb` (≈1,5 ГБ, в git не хранится) и выгружается командой
+`data/db/roskazna_fb.duckdb` (≈0,4 ГБ, в git не хранится) и выгружается командой
 `python -m roskazna_fb export` в Parquet `data/export/<таблица>.parquet` (хранится в git LFS).
 DDL — [`sql/schema.sql`](../sql/schema.sql), витрины — [`sql/views.sql`](../sql/views.sql).
 
@@ -22,6 +22,11 @@ DDL — [`sql/schema.sql`](../sql/schema.sql), витрины — [`sql/views.sq
 5. **Рубли.** Денежные значения приведены к рублям умножением на `report_sheet.unit_multiplier`
    (листы в тыс. руб. 2004–2007 гг., PDF 1997–2004 гг.). Исходный текст ячейки, если ячейка была
    строкой, — в `value_raw`.
+6. **Компактность.** Наименования строк вынесены в справочник `indicator` (46 тыс. различных
+   текстов на 6,3 млн строк). У таблиц фактов `report_row` и `report_value` ограничения
+   PRIMARY KEY / FOREIGN KEY не объявлены: индексы DuckDB для них занимали ≈ 0,9 ГБ из 1,5 ГБ.
+   Ключи этих таблиц логические; уникальность и ссылки проверяются после каждой сборки
+   (лог `build` и раздел «Целостность ключей» в [qa-report.md](qa-report.md)).
 
 ## Схема
 
@@ -38,6 +43,7 @@ erDiagram
     report_sheet ||--o{ report_column : "колонки"
     report_sheet ||--o{ report_row : "строки"
     report ||--o{ report_row : ""
+    indicator ||--o{ report_row : "наименование"
     report_row ||--o{ report_value : "значения"
     measure ||--o{ report_value : ""
     measure ||--o{ report_column : ""
@@ -74,14 +80,19 @@ erDiagram
 
 ### Факты
 
-**`report_row`** — строка печатной формы.
+**`indicator`** — справочник наименований строк: `indicator_id`, `indicator_name` (текст без
+переносов и лишних пробелов). Одно и то же наименование в разных отчётах и листах имеет один
+`indicator_id`.
+
+**`report_row`** — строка печатной формы. Для запросов с наименованием удобна витрина `v_row`
+(`report_row` + `indicator_name`).
 
 | Поле | Содержание |
 |---|---|
-| `row_id`, `report_id`, `sheet_id` | ключи |
+| `row_id`, `report_id`, `sheet_id` | логический ключ строки и ссылки на отчёт и лист |
 | `section` | раздел строки: `income`, `expense`, `deficit`, `financing`, `balance`, `financial_results`, `court_decisions`, `cash_flow`, `reserve_fund`, `extrabudget`, `summary`, `other`. Обычно совпадает с разделом листа; в сводных листах (2004–2007 гг., PDF) раздел переключается строками-заголовками |
 | `source_row_number`, `row_order` | номер строки Excel (для PDF — порядковый номер) и порядок на листе |
-| `indicator_name` | наименование показателя без переносов и лишних пробелов |
+| `indicator_id` | наименование показателя → `indicator`; NULL — строка без наименования |
 | `line_code` | код строки формы (010 — доходы, 200 — расходы, 450 — результат исполнения, 500 — источники, 520 / 620 / 700 …) |
 | `admin_code` | глава по БК: главный администратор доходов/источников, главный распорядитель (3 знака); на листах «без администратора» в 0503117 — `000` |
 | `classification_tail` | код дохода/источника без главы (17 знаков) |
@@ -192,6 +203,7 @@ erDiagram
 | Витрина | Содержание |
 |---|---|
 | `v_report` | отчёты с названием формы, URL и SHA-256 архива |
+| `v_row` | `report_row` с наименованием (`indicator_name`) |
 | `v_value` | длинная плоская таблица: одна строка — одно значение, со всеми кодами и атрибутами отчёта |
 | `v_budget_row` | широкая таблица строк доходов, расходов, дефицита и источников: колонки `approved_law`, `approved_schedule`, `approved_assignments`, `executed`, `unexecuted_assignments`, `execution_pct` |
 | `v_income`, `v_expense`, `v_financing` | срезы `v_budget_row` по разделу |
@@ -210,7 +222,8 @@ erDiagram
 
 ## Примеры запросов
 
-Больше примеров с графиками — в тетрадке [examples.ipynb](examples.ipynb).
+Больше примеров с графиками — в тетрадках [examples.ipynb](examples.ipynb) (SQL, DuckDB) и
+[examples-parquet.ipynb](examples-parquet.ipynb) (pandas + pyarrow, без DuckDB).
 
 ```sql
 -- Исполнение федерального бюджета по годам (годовые итоги из месячных отчётов на 1 января)
@@ -253,4 +266,16 @@ WHERE rr.row_id = 123456;
 -- duckdb
 CREATE VIEW report_row AS SELECT * FROM 'data/export/report_row.parquet';
 -- … аналогично для остальных таблиц, затем .read sql/views.sql
+```
+
+Без DuckDB — pyarrow с выборочными колонками и фильтрами (строки отсортированы по `row_id`,
+поэтому фильтр по `report_id` / диапазону `row_id` пропускает лишние группы строк файла);
+пример — тетрадка [examples-parquet.ipynb](examples-parquet.ipynb):
+
+```python
+import pyarrow.parquet as pq
+
+rows = pq.read_table("data/export/report_row.parquet",
+                     columns=["row_id", "report_id", "sheet_id", "indicator_id", "row_kind", "line_code"],
+                     filters=[("report_id", "in", [251]), ("row_kind", "=", "total")]).to_pandas()
 ```

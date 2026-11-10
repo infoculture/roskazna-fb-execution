@@ -28,6 +28,7 @@ python -m roskazna_fb qa          # 7. отчёт о качестве → docs/q
 ```bash
 uv sync --extra notebook
 uv run jupyter nbconvert --to notebook --execute --inplace docs/examples.ipynb
+uv run jupyter nbconvert --to notebook --execute --inplace docs/examples-parquet.ipynb
 ```
 
 или всё сразу: `python -m roskazna_fb all`.

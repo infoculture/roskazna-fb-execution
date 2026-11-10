@@ -56,10 +56,19 @@ def build_report(db_path: Path = DB_PATH, out: Path = QA_REPORT) -> None:
         UNION ALL SELECT 'файлов в архивах (workbook)', count(*) FROM workbook
         UNION ALL SELECT 'отчётов (report)', count(*) FROM report
         UNION ALL SELECT 'листов (report_sheet)', count(*) FROM report_sheet
+        UNION ALL SELECT 'наименований показателей (indicator)', count(*) FROM indicator
         UNION ALL SELECT 'строк форм (report_row)', count(*) FROM report_row
         UNION ALL SELECT 'значений (report_value)', count(*) FROM report_value
         UNION ALL SELECT 'значений без распознанного показателя', count(*) FROM report_value WHERE measure_code IS NULL
     """))
+
+    from .build import INTEGRITY_SQL
+
+    add("\n## Целостность ключей\n")
+    add("У таблиц фактов `report_row` и `report_value` ограничения PRIMARY KEY / FOREIGN KEY "
+        "не объявлены (индексы DuckDB занимали ≈ 0,9 ГБ). Логические ключи проверяются здесь; "
+        "во всех строках должен быть 0.\n")
+    add(_md_table(con, INTEGRITY_SQL))
 
     add("\n## Разбор файлов\n")
     add(_md_table(con, """

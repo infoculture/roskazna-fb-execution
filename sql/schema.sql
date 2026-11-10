@@ -4,8 +4,15 @@
 -- Слои:
 --   1. Справочники:    publication_type, form, sheet_role, measure
 --   2. Происхождение:  catalog_card → source_file → workbook → report → report_sheet → report_column
---   3. Факты:          report_row (строка печатной формы) → report_value (значение показателя)
+--   3. Факты:          report_row (строка печатной формы) → report_value (значение показателя),
+--                      indicator (справочник наименований строк)
 --   4. Витрины:        v_* (sql/views.sql)
+--
+-- У больших таблиц фактов (report_row — 6,3 млн строк, report_value — 15,5 млн) ограничения
+-- PRIMARY KEY / FOREIGN KEY не объявлены: DuckDB строит для них индексы ART, которые
+-- занимали ≈ 0,9 ГБ из 1,5 ГБ файла базы. Ключи этих таблиц — логические (указаны в
+-- комментариях); их уникальность и ссылочная целостность проверяются в qa-report
+-- (раздел «Целостность ключей»).
 --
 -- Денежные значения report_value.value приведены к рублям (умножены на report_sheet.unit_multiplier);
 -- исходное содержимое ячейки, если это был текст, — в report_value.value_raw.
@@ -152,15 +159,24 @@ CREATE TABLE report_column (
 -- 3. Факты
 ------------------------------------------------------------------------------
 
+-- Наименование показателя (строки формы). 46 тыс. различных наименований повторяются
+-- в 6,3 млн строк; справочник вместо текста в каждой строке уменьшает базу на ≈ 0,3 ГБ.
+CREATE TABLE indicator (
+    indicator_id         INTEGER PRIMARY KEY,
+    indicator_name       VARCHAR NOT NULL        -- наименование без переносов и лишних пробелов
+);
+
 -- Строка печатной формы: итог, раздел, группа или детализация.
+-- Логический ключ: row_id. Ссылки: report_id → report, sheet_id → report_sheet,
+-- indicator_id → indicator (ограничения не объявлены, см. начало файла).
 CREATE TABLE report_row (
-    row_id               BIGINT PRIMARY KEY,
-    report_id            INTEGER NOT NULL REFERENCES report(report_id),
-    sheet_id             INTEGER NOT NULL REFERENCES report_sheet(sheet_id),
+    row_id               BIGINT NOT NULL,       -- уникален (проверяется в qa-report)
+    report_id            INTEGER NOT NULL,
+    sheet_id             INTEGER NOT NULL,
     section              VARCHAR NOT NULL,      -- раздел строки: income | expense | deficit | financing | ... (обычно = раздел листа)
     source_row_number    INTEGER NOT NULL,      -- номер строки Excel (1-based) / порядковый номер в PDF
     row_order            INTEGER NOT NULL,      -- порядок строки на листе
-    indicator_name       VARCHAR,               -- наименование показателя
+    indicator_id         INTEGER,               -- наименование показателя → indicator (NULL — строка без наименования)
     line_code            VARCHAR,               -- код строки формы (010, 200, 450 …)
     admin_code           VARCHAR,               -- глава: главный администратор / распорядитель (3 знака)
     classification_code  VARCHAR,               -- полный код: КБК дохода/источника (20), расхода (17/20), код по БК
@@ -177,11 +193,12 @@ CREATE TABLE report_row (
 );
 
 -- Значение показателя.
+-- Логический ключ: (row_id, source_column). Ссылки: row_id → report_row,
+-- measure_code → measure (ограничения не объявлены, см. начало файла).
 CREATE TABLE report_value (
-    row_id               BIGINT NOT NULL REFERENCES report_row(row_id),
+    row_id               BIGINT NOT NULL,
     source_column        VARCHAR NOT NULL,      -- буква колонки Excel
-    measure_code         VARCHAR REFERENCES measure(measure_code),   -- NULL — колонка не распознана
+    measure_code         VARCHAR,               -- показатель → measure; NULL — колонка не распознана
     value                DECIMAL(38, 6),        -- рубли (× unit_multiplier) / проценты / штуки
-    value_raw            VARCHAR,               -- исходный текст ячейки, если это была строка
-    PRIMARY KEY (row_id, source_column)
+    value_raw            VARCHAR                -- исходный текст ячейки, если это была строка
 );
