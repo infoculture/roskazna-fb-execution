@@ -33,10 +33,12 @@ ORDER BY 1"
 
 (доходы федерального бюджета по годам, трлн руб.: 2008 — 9,27 … 2025 — 37,28)
 
-Примеры запросов, сравнений и графиков — тетрадка
-[docs/examples.ipynb](docs/examples.ipynb) (сохранена с результатами; запуск —
-`uv sync --extra notebook && uv run jupyter lab docs/examples.ipynb`; работает и с DuckDB,
-и с одной Parquet-выгрузкой).
+Примеры запросов, сравнений и графиков — две тетрадки Jupyter (сохранены с результатами;
+зависимости — `uv sync --extra notebook`):
+
+* [docs/examples.ipynb](docs/examples.ipynb) — SQL и витрины `v_*` через DuckDB (база или Parquet);
+* [docs/examples-parquet.ipynb](docs/examples-parquet.ipynb) — только pandas + pyarrow поверх
+  `data/export/*.parquet`, без DuckDB.
 
 Полная база с витринами:
 
@@ -67,7 +69,8 @@ duckdb data/db/roskazna_fb.duckdb -c "SELECT * FROM v_main_totals WHERE is_lates
 ├── docs/
 │   ├── source.md             источник: каталог, доступ, TLS, аномалии
 │   ├── database.md           схема БД, поля, иерархия, правила агрегирования, примеры
-│   ├── examples.ipynb        тетрадка Jupyter: запросы, сравнения, визуализации
+│   ├── examples.ipynb        тетрадка Jupyter: SQL-запросы, сравнения, визуализации (DuckDB)
+│   ├── examples-parquet.ipynb  тетрадка Jupyter: pandas + pyarrow поверх Parquet, без DuckDB
 │   ├── forms/                описание каждой формы и макетов по годам
 │   ├── data-quality.md       признаки качества и особенности данных
 │   ├── qa-report.md          автоматический отчёт о полноте и сверках
@@ -109,7 +112,8 @@ source_file (ZIP) → workbook (файл в ZIP) → report (форма × да�
   `v_balance`, `v_financial_results`, `v_court_decisions`, `v_cash_flow`, `v_reserve_fund`,
   `v_value`.
 
-Подробно — [docs/database.md](docs/database.md), примеры — [docs/examples.ipynb](docs/examples.ipynb).
+Подробно — [docs/database.md](docs/database.md), примеры — [docs/examples.ipynb](docs/examples.ipynb)
+и [docs/examples-parquet.ipynb](docs/examples-parquet.ipynb).
 
 ## Важно при анализе
 
