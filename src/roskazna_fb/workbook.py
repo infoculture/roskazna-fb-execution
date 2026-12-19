@@ -232,7 +232,8 @@ def _read_xlsb(path: Path) -> list[Sheet]:
 def _convert_with_libreoffice(path: Path) -> Path:
     """Последний запасной путь для повреждённых XLS: конвертация LibreOffice в XLSX.
 
-    Результат кешируется в data/.cache/converted/<sha1 пути>.xlsx.
+    Результат кешируется в data/.cache/converted/<sha256 содержимого>.xlsx: кеш не зависит
+    от расположения репозитория и используется, даже если LibreOffice не установлен.
     """
     import hashlib
     import shutil
@@ -241,14 +242,14 @@ def _convert_with_libreoffice(path: Path) -> Path:
 
     from .config import DATA_DIR
 
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
-        raise RuntimeError("LibreOffice (soffice) not found for fallback conversion")
     cache = DATA_DIR / ".cache" / "converted"
-    cache.mkdir(parents=True, exist_ok=True)
-    target = cache / (hashlib.sha1(str(path).encode()).hexdigest()[:16] + ".xlsx")
+    target = cache / (hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16] + ".xlsx")
     if target.exists():
         return target
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        raise RuntimeError(f"LibreOffice (soffice) not found for fallback conversion (no cached {target.name})")
+    cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "in.xls"
         src.write_bytes(Path(path).read_bytes())

@@ -49,7 +49,7 @@ def _prefix_extends(parent: str, child: str, key: str, flat_vr: bool = False) ->
     if key == "section_code":
         return parent.endswith("00") and child[:2] == parent[:2]
     if key == "expense_type_code" and flat_vr:
-        return False  # КВР до 2011 г. — плоский перечень (120 и 125 — соседи)
+        return False  # КВР в отчётах до 01.01.2012 — плоский перечень (120 и 125 — соседи)
     if key == "target_code" and NATPROJECT_AGG.match(parent):
         # агрегирующая строка нацпроекта «221G3G0000» → детали «221G308100»
         return child.startswith(parent[:5]) and child != parent
@@ -141,6 +141,27 @@ def row_kind(section: str, codes: dict, is_total_marker: bool, has_values: bool,
     if codes:
         return "line"
     return "line" if has_values else "heading"
+
+
+def mark_natproject_groups(rows: list[dict]) -> None:
+    """Группы ВР агрегирующих строк нацпроектов → ``expense_type_group_np``.
+
+    С 2019 г. ведомственная структура печатает федеральный проект дважды: агрегирующую
+    ЦСР («082R3R0000») с группами ВР и затем направления («082R310800») с теми же группами
+    ВР. План задан там, где он есть (обычно на агрегирующей строке), а исполнение у
+    агрегирующей строки повторяет сумму направлений (иногда пусто). Поэтому строка группы ВР
+    агрегирующей ЦСР, под которой есть группа ВР направления того же проекта (та же глава,
+    Рз/Пр и группа ВР), помечается отдельно: план суммируется по ``row_kind LIKE
+    'expense_type_group%'``, исполнение — только по ``expense_type_group``.
+    """
+    def key(c: dict) -> tuple:
+        return c.get("admin_code"), c.get("section_code"), c["target_code"][:5], c.get("expense_type_code")
+
+    groups = [r for r in rows if r.get("row_kind") == "expense_type_group" and len(r["codes"].get("target_code") or "") == 10]
+    details = {key(r["codes"]) for r in groups if not NATPROJECT_AGG.match(r["codes"]["target_code"])}
+    for r in groups:
+        if NATPROJECT_AGG.match(r["codes"]["target_code"]) and key(r["codes"]) in details:
+            r["row_kind"] = "expense_type_group_np"
 
 
 def _expense_desc(parent: dict, child: dict, flat_vr: bool = False) -> bool:

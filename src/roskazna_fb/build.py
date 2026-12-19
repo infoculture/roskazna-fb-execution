@@ -31,8 +31,8 @@ import duckdb
 
 from . import forms, reference
 from .config import CATALOG_CSV, DB_PATH, EXPORT_DIR, FILES_CSV, MEMBERS_CSV, ROOT
-from .hierarchy import compute_leaves, row_kind
-from .tables import code_width_profile, col_letter, detect_layout, iter_rows, resolve_codes
+from .hierarchy import compute_leaves, mark_natproject_groups, row_kind
+from .tables import code_width_profile, col_letter, detect_layout, iter_rows, resolve_codes, split_blocks
 from .values import as_decimal, as_text, raw_text
 
 log = logging.getLogger(__name__)
@@ -175,10 +175,12 @@ def assign_row_sections(sheet_section: str, rows: list[dict], by_line: bool = Fa
 def finish_rows(section: str, rows: list[dict], flat_vr: bool = False) -> None:
     """row_kind и is_leaf по разделу строки (листы могут содержать несколько разделов).
 
-    ``flat_vr`` — отчёты до 2011 г.: коды видов расходов (КВР) не иерархичны."""
+    ``flat_vr`` — отчёты до 01.01.2012 включительно: коды видов расходов (КВР) не иерархичны."""
     for r in rows:
         r["row_kind"] = row_kind(r["section"], r["codes"], r["is_total_marker"], bool(r["values"]), r["indicator_name"], flat_vr,
                                  r.get("line_code"))
+    if not flat_vr:
+        mark_natproject_groups([r for r in rows if r["section"] == "expense"])
     i = 0
     while i < len(rows):
         j = i
@@ -252,7 +254,10 @@ def parse_list_sheet(sheet, res: SheetResult, form_code: str) -> None:
 
 
 def parse_sheet(sheet, form_code: str, member: dict, default_unit: tuple[str | None, int] = (None, 1),
-                file_date: dt.date | None = None) -> SheetResult:
+                file_date: dt.date | None = None) -> list[SheetResult]:
+    """Разбор листа. Обычно лист — одна таблица; если ниже начинается таблица с другой
+    шапкой (``split_blocks``), каждая таблица становится отдельной записью report_sheet
+    (тот же лист книги, разные ``header_first_row``)."""
     res = SheetResult(
         member_id=member["member_id"],
         member_name=member["member_name"],
@@ -262,7 +267,8 @@ def parse_sheet(sheet, form_code: str, member: dict, default_unit: tuple[str | N
         nrows=sheet.nrows,
         ncols=sheet.ncols,
     )
-    layout = detect_layout(sheet, forms.measure_rules_for(form_code))
+    rules = forms.measure_rules_for(form_code)
+    layout = detect_layout(sheet, rules)
     res.header_report_date = forms.date_from_header(sheet, max(14, (layout.header_rows[0] if layout else 0) + 1))
     unit_raw, mult, conflict = forms.detect_unit_ex(sheet, layout.header_rows[1] if layout else None)
     if conflict:
@@ -277,7 +283,22 @@ def parse_sheet(sheet, form_code: str, member: dict, default_unit: tuple[str | N
         res.parser = "no_layout"
         res.section = forms.sheet_section(form_code, sheet.name, sheet.text_head(10))
         parse_list_sheet(sheet, res, form_code)
-        return res
+        return [res]
+    blocks = split_blocks(sheet, layout, rules)
+    out = []
+    for i, block in enumerate(blocks):
+        r = res if i == 0 else SheetResult(
+            member_id=res.member_id, member_name=res.member_name, sheet_index=res.sheet_index, sheet_name=res.sheet_name,
+            form_code=form_code, unit_raw=res.unit_raw, unit_multiplier=res.unit_multiplier, unit_source=res.unit_source,
+            flags=list(res.flags), nrows=res.nrows, ncols=res.ncols, header_report_date=res.header_report_date,
+        )
+        _parse_table(sheet, block, r, form_code, file_date)
+        out.append(r)
+    return out
+
+
+def _parse_table(sheet, layout, res: SheetResult, form_code: str, file_date: dt.date | None) -> None:
+    """Строки и значения одной таблицы листа по найденному макету."""
     res.header_first_row, res.header_last_row = layout.header_rows
     res.numbering_row = layout.numbering_row
     res.data_first_row = layout.data_start
@@ -311,10 +332,12 @@ def parse_sheet(sheet, form_code: str, member: dict, default_unit: tuple[str | N
             }
         )
     # «Свод по КОСГУ»: доходы, расходы и источники одним листом — раздел строки по коду строки
-    by_line = bool(KOSGU_SHEET.search(sheet.name)) and form_code in ("0503117", "0507011", "legacy")
+    # (в оперативных отчётах 2015 г. лист «КОСГУ» тоже содержит строки 010, 200, 500–720)
+    by_line = bool(KOSGU_SHEET.search(sheet.name)) and form_code in ("0503117", "0507011", "legacy", "operational")
     res.section = assign_row_sections(res.section, rows, by_line)
-    # Новые виды расходов (иерархичные: 100 → 120 → 121) — с бюджета 2011 г.
-    flat_vr = bool(file_date and file_date <= dt.date(2011, 1, 1))
+    # Новые виды расходов (иерархичные: 100 → 120 → 121) — с бюджета 2012 г.; в отчётах
+    # за 2011 г. (до 01.01.2012 включительно) ещё старый плоский перечень КВР (001, 012, 014 …)
+    flat_vr = bool(file_date and file_date <= dt.date(2012, 1, 1))
     finish_rows(res.section, rows, flat_vr)
     code_keys = {k for r in rows for k, v in r["codes"].items() if not (k == "admin_code" and v.strip("0") == "")}
     first_code = next((c.role for c in layout.code_columns if c.role != "code"), None)
@@ -324,7 +347,6 @@ def parse_sheet(sheet, form_code: str, member: dict, default_unit: tuple[str | N
         res.parser = "empty"
         rows = []
     res.rows = rows
-    return res
 
 
 def parse_pdf_member(member: dict, publication_type: str) -> SheetResult:
@@ -408,7 +430,7 @@ def parse_file(args: tuple[dict, list[dict]]) -> FileResult:
             default_unit = next((u for u in (forms.detect_unit(sh) for sh in visible) if u[0]), (None, 1))
             n = 0
             for sh in visible:
-                sheets.append(parse_sheet(sh, form_code, m, default_unit, forms.date_from_name(file_row["file_path"])))
+                sheets.extend(parse_sheet(sh, form_code, m, default_unit, forms.date_from_name(file_row["file_path"])))
                 n += 1
             statuses.append(MemberStatus(m["member_id"], "parsed", f"{n} sheets"))
         except Exception as exc:  # noqa: BLE001 — ошибка одной книги не должна останавливать сборку
@@ -501,6 +523,14 @@ def _choose_date(sheets: list[SheetResult], file_row: dict, card: dict | None) -
     chosen, source = next(((d, s) for s, d in candidates if d), (None, None))
     if chosen is None:
         raise ValueError("report date not found")
+    # Опечатка в шапке: «на 01 ноября 2015 г.» в книге и архиве «на 01.11.2014» (оперативный
+    # отчёт; суммы — 2014 г.). Если не меньше двух других источников согласны между собой,
+    # а дату шапки не подтверждает ни один, берётся их дата.
+    others = Counter(d for s, d in candidates[1:] if d)
+    if source == "header" and others and chosen not in others:
+        consensus, votes = others.most_common(1)[0]
+        if votes >= 2 and votes == sum(others.values()):
+            chosen, source = consensus, next(s for s, d in candidates[1:] if d == consensus)
     for s, d in candidates:
         if d and d != chosen:
             flags.append(f"date_mismatch_{s}")

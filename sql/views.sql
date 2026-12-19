@@ -222,16 +222,26 @@ WITH t AS (
         b.*,
         lower(coalesce(b.indicator_name, '')) AS lname,
         CASE WHEN b.line_code IN ('010', '200', '450', '500') THEN 0 WHEN b.row_kind = 'total' THEN 1 ELSE 2 END AS prio,
-        -- полный итог расходов — на листах итогов/ФКР/КОСГУ; ведомственная структура
-        -- публикуется открытой частью (итог меньше)
+        -- расходы и результат исполнения: полный итог расходов — на листах итогов/ФКР/КОСГУ;
+        -- ведомственная структура публикуется открытой частью (итог меньше)
         CASE b.sheet_role WHEN 'expense_total' THEN 0 WHEN 'expense_by_function' THEN 1
-                          WHEN 'expense_by_kosgu' THEN 2 WHEN 'summary' THEN 3 ELSE 4 END AS sheet_prio
+                          WHEN 'expense_by_kosgu' THEN 2 WHEN 'summary' THEN 3 ELSE 4 END AS sheet_prio,
+        -- доходы и источники: сначала лист своего раздела, затем сводный. Сводный лист «КОСГУ»
+        -- 0503117 2010–2015 гг. печатает итоги по-своему (на 01.08.2011 — рядом с графой
+        -- «за июль»), поэтому он не должен перебивать лист доходов
+        CASE WHEN starts_with(coalesce(b.sheet_role, ''), b.section) THEN 0
+             WHEN b.sheet_role = 'summary' THEN 1 ELSE 2 END AS own_sheet_prio,
+        -- строки без кодов (исторические сводки 2005 г.): «Всего доходов…», «ИТОГО» —
+        -- итог; «ПРОДАЖА ВАЛЮТЫ» и т. п. — нет
+        CASE WHEN regexp_matches(lower(coalesce(b.indicator_name, '')), '(^|[\s\-–—])(всего|итого)') THEN 0 ELSE 1 END AS name_prio
     FROM v_budget_row b
     WHERE b.executed IS NOT NULL
       AND b.section IN ('income', 'expense', 'deficit', 'financing')
       AND (b.row_kind = 'total' OR b.section = 'deficit')
-      -- в оперативных отчётах внутренние и внешние источники — разные листы без общего итога
-      AND NOT (b.section = 'financing' AND regexp_matches(lower(coalesce(b.indicator_name, '')), 'внутренн|внешн'))
+      -- внутренние и внешние источники на разных листах без общего итога (оперативные
+      -- отчёты, ежемесячные 2005 г.): итог одного из листов — не итог источников
+      AND NOT (b.section = 'financing' AND (b.sheet_role IN ('financing_internal', 'financing_external')
+                                            OR regexp_matches(lower(coalesce(b.indicator_name, '')), 'внутренн|внешн')))
 ),
 items AS (
     SELECT *,
@@ -244,7 +254,10 @@ items AS (
     FROM t
 ),
 ranked AS (
-    SELECT *, row_number() OVER (PARTITION BY report_id, item ORDER BY prio, sheet_prio, sheet_id, row_order) AS rn
+    SELECT *, row_number() OVER (
+        PARTITION BY report_id, item
+        ORDER BY CASE WHEN item IN ('income', 'financing') THEN own_sheet_prio * 10 + prio ELSE prio * 10 + sheet_prio END,
+                 name_prio, sheet_id, row_order) AS rn
     FROM items WHERE item IS NOT NULL
 ),
 p AS (
@@ -273,8 +286,10 @@ SELECT
     balance_executed,
     income_executed - expense_executed AS income_minus_expense,
     -- полные расходы: если напечатан только итог открытой части, расходы = доходы − результат
-    -- исполнения (результат = −источники, если строки результата нет)
-    CASE WHEN expense_sheet_role IN ('expense_by_admin', 'expense_by_program')
+    -- исполнения (результат = −источники, если строки результата нет). Открытая часть —
+    -- ведомственная структура (месячные 0503117 2016–2021 гг.) и все листы расходов 0507011
+    -- (начиная с отчёта за 2008 г. итог 0507011 меньше общего итога расходов на 0,8–11 трлн руб.)
+    CASE WHEN (expense_sheet_role IN ('expense_by_admin', 'expense_by_program') OR form_code = '0507011')
               AND coalesce(balance_executed, -financing_executed) IS NOT NULL
          THEN income_executed - coalesce(balance_executed, -financing_executed)
          ELSE expense_executed END AS expense_full_estimate,

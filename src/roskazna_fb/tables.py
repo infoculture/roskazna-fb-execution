@@ -111,6 +111,7 @@ class Layout:
     numbering_row: int | None
     data_start: int
     columns: list[Column] = field(default_factory=list)
+    data_end: int | None = None  # последняя строка блока (None — до конца листа)
 
     def by_role(self, role: str) -> list[Column]:
         return [c for c in self.columns if c.role == role]
@@ -214,12 +215,16 @@ def classify_header(h: str, measure_rules: list[tuple[str, str]]) -> tuple[str, 
         return "code", None
     if "наименован" in h and "код" not in h[:5]:
         return "name", None
-    if re.search(r"код\s*стро|^строки$|^код строки|\bстроки\b", h) and len(h) < 40:
+    # Короткая шапка «Код строки»; длинная — если над ней в шапку попал заголовок раздела
+    # («3. Источники финансирования дефицита … код строки», 0503117 2010–2022 гг.).
+    if (re.search(r"код\s*стро|^строки$|^код строки|\bстроки\b", h) and len(h) < 40) or re.search(r"код\s*строки$", h):
         return "line_code", None
     measure_words = re.search(r"исполн|утвержд|назначен|процент|сумм|плановые|ассигнован|роспис", h)
-    # Составной код классификации с расшифровкой в скобках: «(вид, подвид, КОСГУ)»,
-    # «(группа, подгруппа, статья, вид источника, КОСГУ)» — это полный код, а не КОСГУ.
-    if not measure_words and re.search(r"классификац|\bкбк\b|код дохода|код расхода|код источника", h) and re.search(r"\((главн|вид|групп|администр)", h):
+    # Составной код классификации с расшифровкой: «(вид, подвид, КОСГУ)»,
+    # «(группа, подгруппа, статья, вид источника, КОСГУ)», без скобок — «вид, подвид, косгу»
+    # (0503117 «Доходы с АП» 2012–2015 гг.) — это полный код, а не КОСГУ.
+    if not measure_words and re.search(r"классификац|\bкбк\b|код дохода|код расхода|код источника", h) and re.search(
+            r"\((главн|вид|групп|администр)|\bвид\w*,\s*подвид", h):
         if re.search(r"^код по бюджетной классификации главного администратора|^код главного администратора", h):
             return "admin_code", None
         return "code", None
@@ -249,8 +254,18 @@ def classify_header(h: str, measure_rules: list[tuple[str, str]]) -> tuple[str, 
         return "admin_code", None
     for pattern, measure in measure_rules:
         if re.search(pattern, h):
+            if measure == "executed" and MONTH_FLOW.search(h):
+                # «Кассовое исполнение за июль 2011 г.» — исполнение за один месяц, а не
+                # нарастающим итогом: показатель не распознаётся (значения сохраняются).
+                return "measure", None
             return "measure", measure
     return "ignore", None
+
+
+# «за июль 2011 г.», «за отчетный месяц»; диапазон «за январь–июнь» — нарастающий итог, не подходит.
+MONTH_FLOW = re.compile(
+    r"\bза\s+(?:(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]*(?![а-я]|\s*[-–—])"
+    r"|отчетный месяц|месяц\b)")
 
 
 def _compose_headers(sheet: Sheet, top: int, bottom: int, ncols: int) -> list[str]:
@@ -322,6 +337,10 @@ def detect_layout(
         nonempty = [v for v in prev if v not in (None, "")]
         if len(nonempty) == 1 and prev and prev[0] not in (None, ""):
             break
+        # строка с суммами над шапкой (итог раздела, напечатанный до шапки; контрольные
+        # суммы) — данные, а не шапка
+        if any(_is_amount(v) for v in prev):
+            break
         top -= 1
     ncols = max(len(sheet.rows[r - 1]) for r in range(top, min(sheet.nrows, data_start + 50) + 1))
     headers = _compose_headers(sheet, top, bottom, ncols)
@@ -342,6 +361,12 @@ def detect_layout(
             if columns and (columns[-1].role in CODE_ROLES or h):
                 prev = columns[-1]
                 role, measure = classify_header(h, measure_rules) if h else (prev.role, prev.measure)
+                if prev.role in CODE_ROLES and role == "measure" and h and h != prev.header:
+                    # графа с суммами без номера в строке нумерации сразу за кодовой
+                    # («КОСГУ | Кассовое исполнение на 01.08.2011», 0503117 2011 г.) — отдельный показатель
+                    group += 1
+                    columns.append(Column(c + 1, None, h, role, measure, group))
+                    continue
                 if prev.role in CODE_ROLES and role not in CODE_ROLES:
                     role, measure = "code", None
                 columns.append(Column(c + 1, None, h or prev.header, role, measure, group))
@@ -363,6 +388,19 @@ def detect_layout(
             else:
                 seen.add(c.measure)
     return refine_layout(sheet, Layout(header_rows=(top, bottom), numbering_row=num_row, data_start=data_start, columns=columns))
+
+
+def _is_amount(v: object) -> bool:
+    """Денежная сумма в ячейке: дробное число или большое целое (не номер графы и не год);
+    число Excel или строка «17 756 788 206 587,03»."""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, str):
+        d = as_decimal(v)
+        return d is not None and (abs(d) >= 1_000_000 or d != d.to_integral_value())
+    if not isinstance(v, (int, float)):
+        return False
+    return abs(v) >= 1_000_000 or not float(v).is_integer()
 
 
 def _looks_like_code(v: object) -> bool:
@@ -436,6 +474,45 @@ def _is_header_repeat(row: list[object], layout: Layout) -> bool:
     return False
 
 
+def _signature(layout: Layout) -> tuple:
+    """Колонки кодов и показателей: по ним таблицы различаются по существу (роли
+    наименования, атрибутов и пустых колонок на печатных разрывах могут гулять)."""
+    return tuple((c.col, c.role, c.measure) for c in layout.columns if c.role not in ("ignore", "attribute", "name"))
+
+
+def _has_name_header(sheet: Sheet, layout: Layout) -> bool:
+    top, bottom = layout.header_rows
+    for r in range(top, bottom + 1):
+        for v in sheet.rows[r - 1]:
+            if isinstance(v, str) and norm_header(v).startswith("наименование"):
+                return True
+    return False
+
+
+def split_blocks(sheet: Sheet, layout: Layout, measure_rules: list[tuple[str, str]] | None = None) -> list[Layout]:
+    """Несколько таблиц на одном листе.
+
+    Ниже первой таблицы может начинаться таблица с другой шапкой (0507060 2009–2020 гг.:
+    раздел 3.1 «Аналитическая информация» — графы «Код по БК | Сумма» вместо
+    «За отчетный период | За аналогичный период»). Новая таблица — это строка нумерации
+    граф с настоящей шапкой («Наименование показателя») над ней, макет которой отличается
+    от макета предыдущей таблицы. Повторы той же шапки на печатных разрывах блоков не создают.
+    """
+    blocks = [layout]
+    r = layout.data_start
+    while r <= sheet.nrows:
+        if is_numbering_like(sheet.rows[r - 1]):
+            cand = detect_layout(sheet, measure_rules, start=r)
+            if (cand is not None and cand.numbering_row == r and cand.header_rows[0] > blocks[-1].data_start
+                    and _has_name_header(sheet, cand) and cand.measures and _signature(cand) != _signature(blocks[-1])):
+                blocks[-1].data_end = cand.header_rows[0] - 1
+                blocks.append(cand)
+                r = cand.data_start
+                continue
+        r += 1
+    return blocks
+
+
 SKIP_NAMES = re.compile(r"^(в том числе|из них|в т\.\s*ч\.|из него|из нее)[:\s]*$", re.I)
 
 # Подвал формы: подписи, даты подписания, исполнитель.
@@ -454,7 +531,8 @@ def iter_rows(sheet: Sheet, layout: Layout, stop_patterns: tuple[str, ...] = ())
     measure_cols = layout.measures
     attr_cols = layout.by_role("attribute")
     out: list[ParsedRow] = []
-    for r in range(layout.data_start, sheet.nrows + 1):
+    last = min(sheet.nrows, layout.data_end or sheet.nrows)
+    for r in range(layout.data_start, last + 1):
         row = sheet.rows[r - 1]
         if not any(v not in (None, "") for v in row):
             continue

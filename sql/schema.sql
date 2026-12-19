@@ -187,7 +187,7 @@ CREATE TABLE report_row (
     kosgu_code           VARCHAR,               -- КОСГУ / ЭКР
     code_raw             VARCHAR,               -- исходные значения кодовых колонок через « | »
     is_total_marker      BOOLEAN NOT NULL,      -- в кодовой колонке стоит x/х
-    row_kind             VARCHAR NOT NULL,      -- total | heading | unnamed | admin | kbk_group | kbk_subgroup | kbk_article | kbk_subarticle | kbk_subtype | section | subsection | target | expense_type_group | expense_type | kosgu | line | group
+    row_kind             VARCHAR NOT NULL,      -- total | heading | unnamed | admin | kbk_group | kbk_subgroup | kbk_article | kbk_subarticle | kbk_subtype | section | subsection | target | expense_type_group | expense_type_group_np | expense_type | kosgu | line | group
     is_leaf              BOOLEAN NOT NULL,      -- следующая строка листа не является потомком (эвристика)
     attributes           VARCHAR                -- JSON: текстовые колонки (НПА в 0507012, № п/п)
 );
