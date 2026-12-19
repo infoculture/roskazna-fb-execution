@@ -47,7 +47,7 @@ def build_report(db_path: Path = DB_PATH, out: Path = QA_REPORT) -> None:
     parts: list[str] = []
     add = parts.append
     add("# Отчёт о качестве данных\n")
-    add(f"Сформирован {dt.date.today().isoformat()} командой `python -m roskazna_fb qa` по базе `{db_path.relative_to(ROOT)}`.\n")
+    add(f"Сформирован {dt.date.today().isoformat()} командой `python -m roskazna_fb qa` по базе `{db_path.relative_to(ROOT).as_posix()}`.\n")
 
     add("## Объём\n")
     add(_md_table(con, """
@@ -118,8 +118,8 @@ def build_report(db_path: Path = DB_PATH, out: Path = QA_REPORT) -> None:
 
     add("\n## Сверка основных итогов: январские отчёты (итоги года), млрд руб.\n")
     add("Доходы, расходы, результат исполнения и источники — строки-итоги каждого отчёта "
-        "(`v_main_totals`). Расходы месячного отчёта — полные (`expense_full_estimate`), "
-        "расходы 0507011 — открытая часть ведомственной структуры. Пустое сальдо — в книге нет "
+        "(`v_main_totals`). Расходы — полные (`expense_full_estimate`); `расходы_0507011_напечатано` — "
+        "итог 0507011 как напечатан (начиная с отчёта за 2008 г. — открытая часть). Пустое сальдо — в книге нет "
         "строки результата исполнения.\n")
     add(_md_table(con, """
         WITH a AS (SELECT * FROM v_main_totals WHERE is_latest AND month(report_date) = 1 AND income_executed IS NOT NULL)
@@ -127,7 +127,8 @@ def build_report(db_path: Path = DB_PATH, out: Path = QA_REPORT) -> None:
                round(m.income_executed / 1e9, 1) AS доходы_мес,
                round(y.income_executed / 1e9, 1) AS доходы_0507011,
                round(m.expense_full_estimate / 1e9, 1) AS расходы_мес_полные,
-               round(y.expense_executed / 1e9, 1) AS расходы_0507011,
+               round(y.expense_full_estimate / 1e9, 1) AS расходы_0507011_полные,
+               round(y.expense_executed / 1e9, 1) AS расходы_0507011_напечатано,
                round(m.balance_executed / 1e9, 1) AS сальдо_мес,
                round(m.financing_executed / 1e9, 1) AS источники_мес
         FROM a m
@@ -150,18 +151,23 @@ def build_report(db_path: Path = DB_PATH, out: Path = QA_REPORT) -> None:
 
     add("\n## Расходы 0507011: суммирование по группам видов расходов\n")
     add("В листах 2.1–2.3 плановые показатели заданы на уровне группы ВР (100, 200, …), исполнение — "
-        "и на уровне группы, и на уровне вида. Сумма строк `row_kind = 'expense_type_group'` должна "
-        "давать итог листа по обоим показателям.\n")
+        "и на уровне группы, и на уровне вида. С 2019 г. группы ВР агрегирующих строк нацпроектов "
+        "(`expense_type_group_np`) повторяют исполнение направлений. Итог листа должны давать: "
+        "роспись — сумма строк `row_kind LIKE 'expense_type_group%'`, исполнение — сумма строк "
+        "`row_kind = 'expense_type_group'`. Отчёты до 01.01.2012 (старые КВР без групп) не входят.\n")
     add(_md_table(con, """
         WITH t AS (
             SELECT sheet_id, form_code, sheet_role,
                    arg_min(executed, row_order) FILTER (WHERE row_kind = 'total') AS total_exec,
-                   sum(executed) FILTER (WHERE row_kind = 'expense_type_group') AS grp_exec
+                   arg_min(approved_schedule, row_order) FILTER (WHERE row_kind = 'total') AS total_sched,
+                   sum(executed) FILTER (WHERE row_kind = 'expense_type_group') AS grp_exec,
+                   sum(approved_schedule) FILTER (WHERE row_kind LIKE 'expense_type_group%') AS grp_sched
             FROM v_budget_row WHERE form_code = '0507011' AND section = 'expense'
             GROUP BY ALL
         )
         SELECT sheet_role AS роль_листа, count(*) AS листов,
-               count(*) FILTER (WHERE abs(grp_exec - total_exec) <= 0.001 * abs(total_exec)) AS сходится
+               count(*) FILTER (WHERE abs(grp_exec - total_exec) <= 0.001 * abs(total_exec)) AS сходится_исполнение,
+               count(*) FILTER (WHERE abs(grp_sched - total_sched) <= 0.001 * abs(total_sched)) AS сходится_роспись
         FROM t WHERE total_exec IS NOT NULL AND grp_exec IS NOT NULL GROUP BY 1 ORDER BY 1
     """))
 

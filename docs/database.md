@@ -66,13 +66,20 @@ erDiagram
 | `catalog_card` | `card_id` | карточка каталога (тип × год фильтра × позиция) | `card_title`, `card_report_date`, `published_at_raw` |
 | `workbook` | `member_id` (`<file_id>:<n>`) | файл в архиве | `member_name` (CP866 → Unicode), `detected_format`, `sha256`, `parse_status` |
 | `report` | `report_id` | форма одного архива на одну отчётную дату | `form_code`, `report_date`, `period_year`, `period_months`, `is_latest`, `quality_flags` |
-| `report_sheet` | `sheet_id` | лист книги в отчёте | `section`, `sheet_role`, `unit_raw`, `unit_multiplier`, `unit_source`, строки шапки, `parser` |
+| `report_sheet` | `sheet_id` | таблица листа книги в отчёте (обычно лист = таблица) | `section`, `sheet_role`, `unit_raw`, `unit_multiplier`, `unit_source`, строки шапки, `parser` |
 | `report_column` | (`sheet_id`, `source_column`) | колонка листа | `header_text`, `role`, `measure_code` |
 
 `report.report_date` — дата среза «на 1 число». `period_year` и `period_months` — к какому
 году и сколько месяцев с начала года относятся данные: отчёт на 1 января содержит итоги
 предыдущего года (`period_months = 12`). `report_date_source` показывает, откуда взята дата
-(`header` — шапка книги; затем имя книги, имя архива, заголовок карточки).
+(`header` — шапка книги; затем имя книги, имя архива, заголовок карточки). Если дату шапки
+не подтверждает ни один другой источник, а имя книги, имя архива и карточка согласны между
+собой, берётся их дата (опечатка в шапке; признак `date_mismatch_header`).
+
+Если на листе ниже первой таблицы начинается таблица с другой шапкой (0507060 2009–2020 гг.:
+раздел 3.1 «Аналитическая информация» с графами «Код по БК | Сумма»), каждая таблица — отдельная
+запись `report_sheet` с тем же `member_id`, `sheet_index` и `sheet_name`; таблицы различаются
+`header_first_row` / `data_first_row`, у каждой свои `report_column`.
 
 `report.is_latest` — признак последнего опубликованного отчёта для (тип публикации, форма,
 дата). Дубли возникают, когда портал публикует несколько архивов на одну дату (например,
@@ -152,6 +159,7 @@ erDiagram
 | `section`, `subsection` | расходы | раздел (XX00) / подраздел |
 | `target` | расходы | целевая статья (программа, подпрограмма, мероприятие, направление) |
 | `expense_type_group` | расходы | группа ВР (100, 200, …, оканчивается на «00») |
+| `expense_type_group_np` | расходы | группа ВР агрегирующей ЦСР нацпроекта («082R3R0000»), под которой есть те же группы ВР направлений (с 2019 г.): план — здесь, исполнение повторяет направления |
 | `expense_type` | расходы | вид расходов (121, 244, …) |
 | `kosgu` | расходы по КОСГУ | строка КОСГУ |
 | `line` | прочие формы, PDF | строка формы без иерархии по кодам |
@@ -191,12 +199,14 @@ erDiagram
 | Итоги доходов/расходов/дефицита/источников на дату | витрина `v_main_totals` |
 | Доходы по видам (КБК) | `v_income`, лист `income_no_admin`, строки `is_leaf`; уровень подгруппы — `row_kind = 'kbk_subgroup'` |
 | Доходы по администраторам | `v_income`, лист `income_by_admin`, строки `row_kind = 'admin'` |
-| Расходы 0507011 по ведомствам (план и исполнение) | `v_expense`, `sheet_role = 'expense_by_admin'`, `row_kind = 'expense_type_group'` — план (закон, роспись) задан на уровне группы ВР, исполнение есть и там, и на уровне вида; сумма групп ВР равна итогу |
+| Расходы 0507011 по ведомствам (план и исполнение) | `v_expense`, `sheet_role = 'expense_by_admin'`, `row_kind = 'admin'` — сумма строк глав равна итогу листа по обоим показателям |
+| Расходы 0507011 по группам ВР | план (закон, роспись) задан на уровне группы ВР, исполнение — и там, и на уровне вида. План — сумма строк `row_kind LIKE 'expense_type_group%'`, исполнение — `row_kind = 'expense_type_group'` (группы ВР агрегирующих строк нацпроектов `expense_type_group_np` повторяют исполнение направлений). Отчёты до 01.01.2012 — старые КВР без групп |
 | Расходы по разделам | `v_expense`, `sheet_role = 'expense_by_function'`, `row_kind IN ('section')` или `('subsection')` |
 | Расходы 0503117 (месячные, 2012–2021) | листы «Расходы вед.», «Расходы ФКР», «КОСГУ»; правила те же |
 
-Расходы в 0507011 публикуются только в открытой части: в 2009–2012 и 2023–2026 гг. итог
-ведомственной структуры меньше общего итога расходов 0503117.
+Расходы в 0507011 начиная с отчёта за 2008 г. публикуются только в открытой части: годовой итог
+листов расходов меньше общего итога расходов на 0,8–1,5 трлн руб. за 2008–2012 гг., на 1,8–3,8 трлн
+за 2013–2021 гг. и на 6–11 трлн за 2022–2025 гг. Полные расходы — `v_main_totals.expense_full_estimate`.
 
 ## Витрины (`sql/views.sql`)
 
@@ -214,11 +224,12 @@ erDiagram
 | `v_cash_flow` | 0507060 / 0503060 |
 | `v_main_totals` | по каждому отчёту: `income_executed`, `expense_executed` (итог, как напечатан) и `expense_sheet_role` (лист-источник), `balance_executed` (результат исполнения, как напечатан), `income_minus_expense`, `expense_full_estimate` (полные расходы), `financing_executed` |
 
-`expense_full_estimate`: если в книге напечатан только итог открытой части ведомственной
-структуры (месячные отчёты 2016–2019 гг., годовые 0507011), полные расходы считаются как
-доходы − результат исполнения (или доходы + источники, если строки результата нет).
-В месячных отчётах 2018–2021 гг. строки результата исполнения (стр. 450) нет —
-`balance_executed` пуст, используйте `income_minus_expense` или `−financing_executed`.
+`expense_full_estimate`: если в книге напечатан только итог открытой части (ведомственная
+структура месячных 0503117 2016–2021 гг.; квартальные и годовые 0507011 с отчёта за 2008 г.), полные
+расходы считаются как доходы − результат исполнения (или доходы + источники, если строки
+результата нет). В части месячных отчётов 2019–2022 гг. строки результата исполнения (стр. 450)
+нет — `balance_executed` пуст; результат исполнения = `−financing_executed`
+(`income_minus_expense` при открытой части расходов завышен).
 
 ## Примеры запросов
 
@@ -236,7 +247,7 @@ ORDER BY period_year;
 -- НДС по месяцам 2025 г. (код дохода без главы 1 03 01000 01 0000 110)
 SELECT report_date, executed / 1e9 AS bn
 FROM v_income
-WHERE form_code = '0503117' AND sheet_role = 'income_no_admin' AND is_latest
+WHERE form_code = '0503117' AND publication_type = 'monthly' AND sheet_role = 'income_no_admin' AND is_latest
   AND classification_tail = '10301000010000110' AND period_year = 2025
 ORDER BY report_date;
 
@@ -248,7 +259,8 @@ WHERE form_code = '0507011' AND publication_type = 'annual' AND period_year = 20
   AND sheet_role = 'expense_by_admin' AND row_kind = 'admin'
 GROUP BY admin_code ORDER BY executed_bn DESC;
 
--- Откуда взялась цифра
+-- Откуда взялась цифра (row_id назначается при сборке и может измениться в следующем выпуске;
+-- устойчивая ссылка — архив, файл, лист, source_row_number и source_column)
 SELECT r.report_date, s.sheet_name, rr.source_row_number, v.source_column, v.value, v.value_raw,
        sf.url, w.member_name
 FROM report_value v
