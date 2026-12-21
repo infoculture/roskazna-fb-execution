@@ -40,6 +40,14 @@ ORDER BY 1"
 * [docs/examples-parquet.ipynb](docs/examples-parquet.ipynb) — только pandas + pyarrow поверх
   `data/export/*.parquet`, без DuckDB.
 
+Открыть тетрадки интерактивно — JupyterLab в папке `docs/` (зависимости extra `notebook` uv
+поставит сам при первом запуске):
+
+```bash
+make lab                                      # JupyterLab, http://localhost:8888
+make lab LAB_ARGS="--port 8890 --no-browser"  # другие параметры JupyterLab
+```
+
 Полная база с витринами:
 
 ```bash
@@ -76,7 +84,8 @@ duckdb data/db/roskazna_fb.duckdb -c "SELECT * FROM v_main_totals WHERE is_lates
 │   ├── qa-report.md          автоматический отчёт о полноте и сверках
 │   └── maintenance.md        обновление данных и доработка разбора
 ├── certs/                    сертификаты УЦ Минцифры для проверки TLS
-└── tests/                    тесты разбора кодов, значений, иерархии
+├── tests/                    тесты разбора кодов, значений, иерархии
+└── Makefile                  make lab — JupyterLab с тетрадками docs/
 ```
 
 ## Конвейер
