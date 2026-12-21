@@ -102,7 +102,8 @@ def download_all(force: bool = False) -> list[dict]:
             "publication_type": row["publication_type"],
             "file_path": file_path,
             "url": row["url"],
-            "local_path": str(target.relative_to(ROOT)),
+            # as_posix: реестр одинаков на всех ОС (на Windows str() дал бы обратные слэши)
+            "local_path": target.relative_to(ROOT).as_posix(),
         }
         if target.exists() and not force and prev and prev.get("sha256"):
             record.update({k: prev[k] for k in ("size_bytes", "sha256", "http_status", "content_type", "downloaded_at")})
