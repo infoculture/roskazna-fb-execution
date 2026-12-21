@@ -139,7 +139,7 @@ def _walk_zip(data: bytes, file_id: str, out_dir: Path, parent: str, prefix: str
                     "size_bytes": len(payload),
                     "sha256": hashlib.sha256(payload).hexdigest(),
                     "zip_datetime": "%04d-%02d-%02dT%02d:%02d:%02d" % info.date_time,
-                    "local_path": str(target.relative_to(ROOT)),
+                    "local_path": target.relative_to(ROOT).as_posix(),
                 }
             )
             if fmt == "zip":
@@ -174,7 +174,7 @@ def extract_all() -> list[dict]:
                     "size_bytes": len(data),
                     "sha256": f["sha256"],
                     "zip_datetime": "",
-                    "local_path": str(target.relative_to(ROOT)),
+                    "local_path": target.relative_to(ROOT).as_posix(),
                 }
             )
             continue
