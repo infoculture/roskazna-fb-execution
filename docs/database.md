@@ -288,6 +288,14 @@ FROM v_expense v JOIN pick USING (report_id, sheet_id)
 WHERE v.row_kind = 'section' AND v.section_code <> '0000'
 ORDER BY v.period_year, v.section_code;
 
+-- Доходы и расходы по годам в долларах по среднегодовому курсу ЦБ (data/reference/, команда fx)
+SELECT t.period_year, t.income_executed / f.avg_rate / 1e9 AS income_usd_bn,
+       t.expense_full_estimate / f.avg_rate / 1e9 AS expense_usd_bn
+FROM v_main_totals t
+JOIN read_csv('data/reference/cbr_usd_rub_annual.csv') f ON f.year = t.period_year
+WHERE t.publication_type = 'monthly' AND t.period_months = 12 AND t.is_latest AND f.complete
+ORDER BY t.period_year;
+
 -- Откуда взялась цифра (row_id назначается при сборке и может измениться в следующем выпуске;
 -- устойчивая ссылка — архив, файл, лист, source_row_number и source_column)
 SELECT r.report_date, s.sheet_name, rr.source_row_number, v.source_column, v.value, v.value_raw,

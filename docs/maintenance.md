@@ -33,6 +33,10 @@ uv run jupyter nbconvert --to notebook --execute --inplace docs/examples-parquet
 
 или всё сразу: `python -m roskazna_fb all`.
 
+Курс доллара ЦБ РФ для пересчёта сумм в доллары обновляется отдельно (в `all` не входит):
+`python -m roskazna_fb fx` загружает дневной ряд с сайта ЦБ (один запрос) и пересчитывает
+среднегодовые курсы в `data/reference/` (описание — [data/README.md](../data/README.md)).
+
 Если портал недоступен из сети (403 от WAF, таймауты), задайте прокси:
 `ROSKAZNA_PROXY=socks5h://127.0.0.1:1080`. Не уменьшайте `REQUEST_INTERVAL` в `config.py`.
 

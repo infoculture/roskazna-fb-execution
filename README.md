@@ -73,7 +73,8 @@ duckdb data/db/roskazna_fb.duckdb -c "SELECT * FROM v_main_totals WHERE is_lates
 │   ├── raw/zip/<тип>/        исходные архивы портала (Git LFS)
 │   ├── raw/extracted/        распакованные книги (не в git, `extract`)
 │   ├── db/                   DuckDB (не в git, `build`)
-│   └── export/               Parquet-копия всех таблиц (Git LFS, `export`)
+│   ├── export/               Parquet-копия всех таблиц (Git LFS, `export`)
+│   └── reference/            курс доллара ЦБ РФ: дневной и среднегодовой (`fx`)
 ├── docs/
 │   ├── source.md             источник: каталог, доступ, TLS, аномалии
 │   ├── database.md           схема БД, поля, иерархия, правила агрегирования, примеры
@@ -99,6 +100,7 @@ python -m roskazna_fb build      # разбор и сборка DuckDB
 python -m roskazna_fb export     # Parquet
 python -m roskazna_fb qa         # docs/qa-report.md
 python -m roskazna_fb all        # всё подряд
+python -m roskazna_fb fx         # курс доллара ЦБ РФ → data/reference/ (для пересчёта в доллары)
 ```
 
 Запросы к порталу — не чаще раза в 2 секунды, TLS проверяется (см. `certs/README.md`).

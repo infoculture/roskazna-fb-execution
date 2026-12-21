@@ -7,7 +7,8 @@
     python -m roskazna_fb build      # разобрать книги и собрать БД → data/db/roskazna_fb.duckdb
     python -m roskazna_fb export     # выгрузить таблицы БД в Parquet → data/export/
     python -m roskazna_fb qa         # отчёт о качестве → docs/qa-report.md
-    python -m roskazna_fb all        # всё по порядку
+    python -m roskazna_fb all        # всё по порядку (без fx)
+    python -m roskazna_fb fx         # курс доллара ЦБ РФ → data/reference/cbr_usd_rub_*.csv
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import sys
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="roskazna_fb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["catalog", "download", "extract", "profile", "build", "export", "qa", "all"])
+    parser.add_argument("command", choices=["catalog", "download", "extract", "profile", "build", "export", "qa", "all", "fx"])
     parser.add_argument("--force", action="store_true", help="перекачать уже скачанные файлы")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -60,6 +61,11 @@ def main(argv: list[str] | None = None) -> int:
             from . import qa
 
             qa.build_report()
+        elif step == "fx":
+            from . import fx
+
+            annual = fx.update()
+            logging.info("fx: %s years of average USD rates", len(annual))
     return 0
 
 
